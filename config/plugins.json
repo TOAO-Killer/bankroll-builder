@@ -1,0 +1,19 @@
+{
+  "hooks": {
+    "after_offer_publish": [
+      "bankroll.velocity.auto_structure_plugin"
+    ],
+    "ua_accept": [
+      "bankroll.velocity.auto_structure_plugin"
+    ],
+    "opportunity_started": [
+      "bankroll.velocity.auto_structure_plugin"
+    ],
+    "*": [
+      "bankroll.velocity.auto_structure_plugin"
+    ]
+  },
+  "plugins": [
+    "bankroll.velocity.auto_structure_plugin"
+  ]
+}

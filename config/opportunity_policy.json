@@ -1,0 +1,15 @@
+{
+  "min_capital_proposal_likelihood_pct": 60.0,
+  "cash_deadline_days": 10.0,
+  "prefer_conversion_over_invent": true,
+  "stop_proposing_below_bar": true,
+  "prefer_zero_cap": true,
+  "conversion_price_band_usd_min": 19.0,
+  "conversion_price_band_usd_max": 79.0,
+  "auto_scaffold_business_structure": true,
+  "rails_primary": [
+    "stripe",
+    "usdc"
+  ],
+  "paypal_priority": false
+}
