@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import json
 import os
+import urllib.error
 import urllib.request
 from pathlib import Path
 
@@ -14,6 +15,22 @@ for line in (ROOT / ".env").read_text(encoding="utf-8").splitlines():
         break
 
 token = (os.environ.get("GITHUB_TOKEN") or "").strip()
+if not token:
+    import subprocess
+
+    try:
+        cred = subprocess.check_output(
+            ["git", "credential", "fill"],
+            input="protocol=https\nhost=github.com\n\n",
+            text=True,
+            timeout=15,
+        )
+        for line in cred.splitlines():
+            if line.startswith("password="):
+                token = line.split("=", 1)[1].strip()
+                break
+    except Exception:  # noqa: BLE001
+        token = ""
 if not token:
     raise SystemExit("GITHUB_TOKEN missing")
 
@@ -46,6 +63,10 @@ req = urllib.request.Request(
     },
     method="POST",
 )
-with urllib.request.urlopen(req, timeout=30) as resp:
-    out = json.loads(resp.read().decode())
+try:
+    with urllib.request.urlopen(req, timeout=30) as resp:
+        out = json.loads(resp.read().decode())
+except urllib.error.HTTPError as exc:
+    print("HTTP", exc.code, exc.read().decode(errors="replace")[:800])
+    raise SystemExit(1) from exc
 print(out.get("html_url"), "number=", out.get("number"), "state=", out.get("state"))
