@@ -1,0 +1,186 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Capital Engine</title>
+  <style>
+    :root { color-scheme: light; --bg:#f4f6f3; --ink:#14201a; --muted:#5b6b62; --card:#fff; --accent:#0f6b4c; --warn:#8a4b12; --danger:#8b1e2d; --okline:#0f6b4c; }
+    * { box-sizing: border-box; }
+    body { margin:0; font:15px/1.45 "Segoe UI", system-ui, sans-serif; background:linear-gradient(160deg,#e8efe9,#f7f4ee 45%,#eef2f6); color:var(--ink); min-height:100vh; }
+    main { max-width:960px; margin:0 auto; padding:28px 18px 48px; }
+    h1 { margin:0 0 6px; font-size:1.55rem; letter-spacing:-0.02em; }
+    h2 { margin:0 0 8px; font-size:1.1rem; }
+    .sub { color:var(--muted); margin:0 0 22px; }
+    .grid { display:grid; grid-template-columns:repeat(auto-fit,minmax(140px,1fr)); gap:12px; margin-bottom:18px; }
+    .card { background:var(--card); border:1px solid #d7e0d9; border-radius:12px; padding:14px 14px 12px; box-shadow:0 1px 0 rgba(20,32,26,.04); }
+    .k { color:var(--muted); font-size:.78rem; text-transform:uppercase; letter-spacing:.04em; }
+    .v { font-size:1.25rem; font-weight:650; margin-top:4px; }
+    .warn { color:var(--warn); }
+    .ok { color:var(--accent); }
+    .danger { color:var(--danger); }
+    pre { background:#101814; color:#d9efe4; border-radius:12px; padding:14px; overflow:auto; font-size:12px; max-height:420px; }
+    .row { display:flex; gap:10px; flex-wrap:wrap; align-items:center; margin:0 0 14px; }
+    button { background:var(--accent); color:#fff; border:0; border-radius:8px; padding:8px 12px; cursor:pointer; font-weight:600; }
+    button:disabled { opacity:.55; cursor:wait; }
+    button.secondary { background:#2d3b34; }
+    button.decline { background:var(--danger); }
+    .pill { display:inline-block; padding:2px 8px; border-radius:999px; background:#e3efe8; color:var(--accent); font-size:.8rem; font-weight:600; }
+    .approval { border-top:1px solid #e4ebe5; padding:12px 0; }
+    .approval:first-child { border-top:0; padding-top:4px; }
+    .approval-id { font-family:ui-monospace, Consolas, monospace; font-size:.85rem; }
+    .approval-meta { color:var(--muted); font-size:.86rem; margin:4px 0 8px; }
+    .approval-actions { display:flex; gap:8px; flex-wrap:wrap; }
+    #toast {
+      position:fixed; right:16px; bottom:16px; max-width:min(420px,92vw);
+      padding:12px 14px; border-radius:10px; color:#fff; font-weight:600;
+      box-shadow:0 8px 24px rgba(20,32,26,.18); opacity:0; pointer-events:none;
+      transform:translateY(8px); transition:opacity .2s ease, transform .2s ease; z-index:20;
+    }
+    #toast.show { opacity:1; transform:translateY(0); }
+    #toast.good { background:var(--okline); }
+    #toast.bad { background:var(--danger); }
+  </style>
+</head>
+<body>
+  <main>
+    <h1>Capital Engine</h1>
+    <p class="sub">Local localhost dashboard · live ledger only · no auth · approvals share the same accept/decline path as chat/CLI</p>
+    <div class="row">
+      <span id="status" class="pill">loading…</span>
+      <button type="button" onclick="refreshAll()">Refresh</button>
+      <button type="button" class="secondary" onclick="toggleRaw()">Toggle raw</button>
+      <a href="#approvals" style="color:var(--accent);font-weight:600;text-decoration:none">Pending approvals</a>
+    </div>
+    <div class="grid" id="metrics"></div>
+    <div class="card" style="margin-bottom:14px">
+      <div class="k">Strategies / activity</div>
+      <div id="lists" style="margin-top:8px"></div>
+    </div>
+    <div class="card" id="approvals" style="margin-bottom:14px">
+      <div class="row" style="margin:0 0 6px; justify-content:space-between">
+        <h2 style="margin:0">Pending user approvals</h2>
+        <span id="approvals-count" class="pill">—</span>
+      </div>
+      <p class="k" style="margin:0 0 10px">Accept / Decline uses the same backend as <code>python -m bankroll velocity user-approvals accept|decline --id …</code>. No secrets required.</p>
+      <div id="approvals-list"></div>
+    </div>
+    <pre id="raw" hidden></pre>
+  </main>
+  <div id="toast" role="status" aria-live="polite"></div>
+  <script>
+    const $ = (id) => document.getElementById(id);
+    function money(v){ return (v==null||v==='') ? '—' : String(v); }
+    function metric(label, value, cls){
+      return `<div class="card"><div class="k">${label}</div><div class="v ${cls||''}">${value}</div></div>`;
+    }
+    function esc(s){
+      return String(s??'').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+    }
+    let toastTimer = null;
+    function toast(msg, good){
+      const el = $('toast');
+      el.textContent = msg;
+      el.className = 'show ' + (good ? 'good' : 'bad');
+      clearTimeout(toastTimer);
+      toastTimer = setTimeout(() => { el.className = ''; }, 4200);
+    }
+    function shortThesis(t){
+      const s = String(t||'').trim();
+      if (!s) return '—';
+      return s.length > 160 ? s.slice(0,157) + '…' : s;
+    }
+    function renderApprovals(data){
+      const items = data.items || [];
+      $('approvals-count').textContent = items.length + ' pending';
+      if (!items.length){
+        $('approvals-list').innerHTML = '<div class="k">No pending approvals.</div>';
+        return;
+      }
+      $('approvals-list').innerHTML = items.map(it => {
+        const amount = (it.estimated_cost_usd!=null && it.estimated_cost_usd!=='') ? ('$' + money(it.estimated_cost_usd)) : null;
+        const likeli = (it.likelihood!=null && it.likelihood!=='') ? ('likelihood ' + esc(it.likelihood)) : null;
+        const bits = [it.type, amount, likeli].filter(Boolean).join(' · ');
+        const title = it.summary || it.thesis || it.id;
+        return `<div class="approval" data-id="${esc(it.id)}">
+          <div><span class="approval-id">${esc(it.id)}</span> · <strong>${esc(title)}</strong></div>
+          <div class="approval-meta">${esc(bits)}</div>
+          <div>${esc(shortThesis(it.thesis || it.summary))}</div>
+          <div class="approval-actions" style="margin-top:10px">
+            <button type="button" data-action="accept" data-id="${esc(it.id)}">Accept</button>
+            <button type="button" class="decline" data-action="decline" data-id="${esc(it.id)}">Decline</button>
+          </div>
+        </div>`;
+      }).join('');
+    }
+    async function refreshApprovals(){
+      try{
+        const res = await fetch('/api/user-approvals?status=pending', {cache:'no-store'});
+        if(!res.ok) throw new Error('HTTP '+res.status);
+        const data = await res.json();
+        renderApprovals(data);
+        return data;
+      }catch(err){
+        $('approvals-count').textContent = 'error';
+        $('approvals-list').innerHTML = `<div class="warn">${esc(String(err))}</div>`;
+        throw err;
+      }
+    }
+    async function decide(id, action, btn){
+      const buttons = document.querySelectorAll(`button[data-id="${CSS.escape(id)}"]`);
+      buttons.forEach(b => b.disabled = true);
+      try{
+        const res = await fetch(`/api/user-approvals/${encodeURIComponent(id)}/${action}`, {
+          method: 'POST',
+          headers: {'Content-Type':'application/json'},
+        });
+        const data = await res.json().catch(() => ({}));
+        if(!res.ok || data.ok === false){
+          throw new Error(data.error || ('HTTP '+res.status));
+        }
+        toast(`${action === 'accept' ? 'Accepted' : 'Declined'} ${id}`, true);
+        await refreshApprovals();
+      }catch(err){
+        toast(`${action} failed: ${err.message || err}`, false);
+        buttons.forEach(b => b.disabled = false);
+      }
+    }
+    $('approvals-list').addEventListener('click', (ev) => {
+      const btn = ev.target.closest('button[data-action]');
+      if (!btn) return;
+      decide(btn.dataset.id, btn.dataset.action, btn);
+    });
+    async function refresh(){
+      try{
+        const res = await fetch('/api/snapshot', {cache:'no-store'});
+        if(!res.ok) throw new Error('HTTP '+res.status);
+        const s = await res.json();
+        $('status').textContent = (s.halted ? 'HALTED' : 'UP') + ' · ' + (s.mode||'?');
+        $('metrics').innerHTML = [
+          metric('Cash', money(s.cash), 'ok'),
+          metric('Equity', money(s.equity)),
+          metric('Revenue', money(s.revenue)),
+          metric('Fees', money(s.fees)),
+          metric('Tax payable', money(s.tax_payable)),
+          metric('Kill switch', s.kill_switch ? 'ON' : 'off', s.kill_switch ? 'warn' : 'ok'),
+          metric('Phase', s.phase||'—'),
+          metric('Cycle', s.cycle??'—'),
+        ].join('');
+        const strats = (s.strategies||[]).map(x => `<div><strong>${esc(x.name||x.id)}</strong> · ${esc(x.status||'')} · net ${esc(money(x.net))} · <a href="${esc(x.offer_url||'#')}" rel="noopener">${x.offer_url?'link':'—'}</a><div class="k">${esc(x.reason||'')}</div></div>`).join('<hr style="border:none;border-top:1px solid #e4ebe5;margin:10px 0">');
+        const acts = (s.activity||[]).slice(0,8).map(a => `<div class="k">${esc(a.ts||'')}</div><div>${esc(a.agent||'')}: ${esc(a.message||'')}</div>`).join('');
+        $('lists').innerHTML = (strats || '<div class="k">No strategies</div>') + '<div style="height:12px"></div>' + (acts || '');
+        $('raw').textContent = JSON.stringify(s, null, 2);
+      }catch(err){
+        $('status').textContent = 'error';
+        $('metrics').innerHTML = metric('Error', String(err), 'warn');
+      }
+    }
+    async function refreshAll(){
+      await Promise.all([refresh(), refreshApprovals().catch(()=>null)]);
+    }
+    function toggleRaw(){ $('raw').hidden = !$('raw').hidden; }
+    refreshAll();
+    setInterval(refreshAll, 15000);
+  </script>
+</body>
+</html>
